@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idempotent Payment Ledger &amp; Reconciler Workbench</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1222;--bg2:#111b30;--card:#15213a;--ink:#eef3fb;--mute:#a3b1c7;--line:#23314d;--acc:#3b82f6;--acc2:#7cb4ff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:24px clamp(16px,3vw,32px)}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:22px}
+h1{margin:0;font-size:clamp(22px,3vw,30px);font-weight:800}
+.sub{color:var(--mute);font-size:14px;margin:4px 0 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin-bottom:22px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.stat span{display:block;color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.stat strong{display:block;font-size:20px;margin-top:4px;font-weight:800}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px}
+h2{margin:0 0 12px;font-size:17px;font-weight:700}
+label{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+input,select{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);font:inherit}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;padding:8px 14px;border-radius:9px;border:1px solid var(--acc);background:var(--acc);color:#fff;font-weight:700;cursor:pointer;font-size:13.5px}
+.btn.sec{background:var(--bg2);border-color:var(--line);color:var(--ink)}
+.btn:hover{filter:brightness(1.08)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.status{margin-top:10px;padding:10px 12px;border-radius:9px;font-size:13px;border:1px solid var(--line);background:var(--bg2);color:var(--mute)}
+.status.ok{border-color:rgba(34,197,94,.45);color:#bbf7d0}
+.status.bad{border-color:rgba(239,68,68,.5);color:#fecaca}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:9px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+th{border-top:0;color:var(--mute);font-size:12px;text-transform:uppercase}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:#1e3054;color:var(--acc2)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--acc2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Idempotent Payment Ledger &amp; Reconciler</h1>
+      <p class="sub">Server-locked HMAC quotes, idempotent reservations, Stripe-style HMAC webhooks, crash-safe SHA-256 WAL &amp; 7-day reconciler</p>
+    </div>
+    <button id="verifyAuditBtn" class="btn sec" type="button">Verify SHA-256 Audit Chain</button>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><span>Available Units</span><strong id="statAvail">-</strong></div>
+    <div class="stat"><span>Reserved Locks</span><strong id="statRes">-</strong></div>
+    <div class="stat"><span>Settled Orders</span><strong id="statSettled">-</strong></div>
+    <div class="stat"><span>Audit Tip Hash</span><strong id="statTip" class="mono">-</strong></div>
+  </div>
+
+  <div id="auditBanner" class="status" style="display:none;margin-bottom:16px"></div>
+
+  <div class="grid">
+    <div>
+      <section class="panel">
+        <h2>1. Lock Quote &amp; Idempotent Reserve</h2>
+        <div class="row">
+          <div>
+            <label for="buyerIdInput">Buyer ID</label>
+            <input id="buyerIdInput" type="text" value="acct_enterprise_01">
+          </div>
+          <div>
+            <label for="skuSelect">Catalog SKU</label>
+            <select id="skuSelect"></select>
+          </div>
+          <div>
+            <label for="qtyInput">Quantity</label>
+            <input id="qtyInput" type="number" min="1" max="10" value="1">
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="idemKeyInput">Idempotency-Key</label>
+            <input id="idemKeyInput" type="text" value="req-checkout-demo-001">
+          </div>
+          <div>
+            <label for="webhookSecretInput">Webhook Secret (HMAC-SHA256)</label>
+            <input id="webhookSecretInput" type="password" value="demo-webhook-secret-change-me">
+          </div>
+          <div>
+            <label for="opKeyInput">Operator API Key</label>
+            <input id="opKeyInput" type="password" value="demo-operator-key-change-me">
+          </div>
+        </div>
+        <div class="actions">
+          <button id="quoteReserveBtn" class="btn" type="button">Issue Quote &amp; Reserve</button>
+          <button id="replayIdemBtn" class="btn sec" type="button">Replay Same Idempotency-Key</button>
+          <button id="settleBtn" class="btn sec" type="button">Sign &amp; Send Settlement Webhook</button>
+        </div>
+        <div id="flowStatus" class="status" style="display:none"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Live Catalog Inventory</h2>
+        <table>
+          <thead><tr><th>SKU</th><th>Price</th><th>Avail</th><th>Reserved</th><th>Sold</th></tr></thead>
+          <tbody id="invBody"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel">
+        <h2>2. 7-Day Rolling Treasury Reconciliation</h2>
+        <p class="sub" style="margin-bottom:10px">Matches ledger <code>SETTLED</code> orders against simulated PSP/on-chain receipts within the last 7 days.</p>
+        <button id="reconcileBtn" class="btn" type="button">Run 7-Day Reconciliation</button>
+        <div id="reconcileStatus" class="status" style="display:none"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Ledger Orders</h2>
+        <table>
+          <thead><tr><th>Order</th><th>SKU</th><th>Amount</th><th>Status</th><th>Memo</th></tr></thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+const el = (id) => document.getElementById(id);
+let lastQuote = null;
+let lastOrder = null;
+
+function setStatus(node, text, tone) {
+  node.style.display = "block";
+  node.className = "status" + (tone ? " " + tone : "");
+  node.textContent = text;
+}
+
+async function hmacSha256Hex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function refreshAll() {
+  const [invRes, ordRes, audRes] = await Promise.all([
+    fetch("/api/inventory"),
+    fetch("/api/orders"),
+    fetch("/api/audit/verify")
+  ]);
+  const inv = await invRes.json();
+  const ord = await ordRes.json();
+  const aud = await audRes.json();
+
+  const items = inv.items || [];
+  const orders = ord.orders || [];
+
+  el("statAvail").textContent = String(items.reduce((s, i) => s + i.available, 0));
+  el("statRes").textContent = String(items.reduce((s, i) => s + i.reserved, 0));
+  el("statSettled").textContent = String(orders.filter((o) => o.status === "SETTLED").length);
+  el("statTip").textContent = (aud.tipHash || "").slice(0, 12) + "...";
+
+  const skuSel = el("skuSelect");
+  const curSku = skuSel.value;
+  skuSel.replaceChildren();
+  for (const item of items) {
+    const opt = document.createElement("option");
+    opt.value = item.skuId;
+    opt.textContent = item.skuId + " ($" + (item.unitPriceMinor / 100).toFixed(2) + ")";
+    if (item.skuId === curSku) opt.selected = true;
+    skuSel.appendChild(opt);
+  }
+
+  const invBody = el("invBody");
+  invBody.replaceChildren();
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    for (const val of [
+      item.skuId,
+      "$" + (item.unitPriceMinor / 100).toFixed(2),
+      String(item.available),
+      String(item.reserved),
+      String(item.sold)
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    }
+    invBody.appendChild(tr);
+  }
+
+  const ordBody = el("ordersBody");
+  ordBody.replaceChildren();
+  for (const o of orders) {
+    const tr = document.createElement("tr");
+    const vals = [o.orderId, o.skuId, "$" + (o.amountMinor / 100).toFixed(2), o.status, o.memoHash.slice(0, 8)];
+    vals.forEach((v, idx) => {
+      const td = document.createElement("td");
+      if (idx === 3) {
+        const span = document.createElement("span");
+        span.className = "badge";
+        span.textContent = v;
+        td.appendChild(span);
+      } else {
+        td.textContent = v;
+        if (idx === 0 || idx === 4) td.className = "mono";
+      }
+      tr.appendChild(td);
+    });
+    ordBody.appendChild(tr);
+  }
+}
+
+async function issueAndReserve() {
+  const buyerId = el("buyerIdInput").value;
+  const qRes = await fetch("/api/quotes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      buyerId,
+      skuId: el("skuSelect").value,
+      quantity: Number(el("qtyInput").value) || 1
+    })
+  });
+  const qData = await qRes.json();
+  if (!qRes.ok) {
+    setStatus(el("flowStatus"), qData.message || qData.error, "bad");
+    return;
+  }
+  lastQuote = qData;
+
+  const rRes = await fetch("/api/orders/reserve", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": el("idemKeyInput").value
+    },
+    body: JSON.stringify({ quoteId: qData.quoteId, buyerId })
+  });
+  const rData = await rRes.json();
+  if (!rRes.ok) {
+    setStatus(el("flowStatus"), rData.error + ": " + rData.message, "bad");
+    return;
+  }
+  lastOrder = rData.order;
+  setStatus(
+    el("flowStatus"),
+    "Order " + rData.order.orderId + " reserved (replayed=" + rData.replayed + ", status=" + rData.order.status + ")",
+    "ok"
+  );
+  await refreshAll();
+}
+
+async function replayIdempotency() {
+  if (!lastQuote) {
+    setStatus(el("flowStatus"), "Run 'Issue Quote & Reserve' first to capture a locked quoteId.", "bad");
+    return;
+  }
+  const rRes = await fetch("/api/orders/reserve", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": el("idemKeyInput").value
+    },
+    body: JSON.stringify({ quoteId: lastQuote.quoteId, buyerId: lastQuote.buyerId })
+  });
+  const rData = await rRes.json();
+  if (!rRes.ok) {
+    setStatus(el("flowStatus"), rData.error + ": " + rData.message, "bad");
+    return;
+  }
+  setStatus(
+    el("flowStatus"),
+    "Idempotent replay -> same order " + rData.order.orderId + " returned cleanly (replayed=" + rData.replayed + ", 0 double-charges).",
+    "ok"
+  );
+  await refreshAll();
+}
+
+async function sendSignedSettlement() {
+  if (!lastOrder) {
+    setStatus(el("flowStatus"), "Reserve an order first before settling.", "bad");
+    return;
+  }
+  const payload = JSON.stringify({
+    orderId: lastOrder.orderId,
+    memoHash: lastOrder.memoHash,
+    amountMinor: lastOrder.amountMinor,
+    currency: lastOrder.currency,
+    externalRef: "ext_tx_" + lastOrder.orderId.slice(4)
+  });
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = await hmacSha256Hex(el("webhookSecretInput").value, ts + "." + payload);
+  const sRes = await fetch("/api/webhooks/settlement", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Webhook-Signature": "t=" + ts + ",v1=" + sig
+    },
+    body: payload
+  });
+  const sData = await sRes.json();
+  if (!sRes.ok) {
+    setStatus(el("flowStatus"), sData.error + ": " + sData.message, "bad");
+    return;
+  }
+  lastOrder = sData.order;
+  setStatus(
+    el("flowStatus"),
+    "Settled " + sData.order.orderId + " via verified HMAC-SHA256 webhook (externalRef=" + sData.order.externalRef + ")",
+    "ok"
+  );
+  await refreshAll();
+}
+
+async function runReconcile() {
+  const ordRes = await fetch("/api/orders");
+  const ordData = await ordRes.json();
+  const externalReceipts = (ordData.orders || [])
+    .filter((o) => o.status === "SETTLED")
+    .map((o) => ({
+      externalRef: o.externalRef || ("ext_" + o.orderId),
+      orderId: o.orderId,
+      memoHash: o.memoHash,
+      amountMinor: o.amountMinor,
+      currency: o.currency,
+      settledAt: o.settledAt || o.createdAt
+    }));
+
+  const res = await fetch("/api/reconcile", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": el("opKeyInput").value
+    },
+    body: JSON.stringify({ externalReceipts, windowDays: 7 })
+  });
+  const rep = await res.json();
+  if (!res.ok) {
+    setStatus(el("reconcileStatus"), rep.error + ": " + rep.message, "bad");
+    return;
+  }
+  setStatus(
+    el("reconcileStatus"),
+    "Matched=" + rep.summary.matchedCount + " | Discrepancies=" + rep.summary.discrepancyCount +
+    " | Net Treasury=$" + (rep.summary.netTreasuryMinor / 100).toFixed(2),
+    rep.summary.discrepancyCount === 0 ? "ok" : "bad"
+  );
+  await refreshAll();
+}
+
+async function verifyAudit() {
+  const res = await fetch("/api/audit/verify");
+  const data = await res.json();
+  setStatus(
+    el("auditBanner"),
+    (data.valid ? "VERIFIED: " : "FAILED: ") + data.reason + " (" + data.entries + " audit entries, WAL records=" + data.walRecords + ")",
+    data.valid ? "ok" : "bad"
+  );
+}
+
+el("quoteReserveBtn").addEventListener("click", issueAndReserve);
+el("replayIdemBtn").addEventListener("click", replayIdempotency);
+el("settleBtn").addEventListener("click", sendSignedSettlement);
+el("reconcileBtn").addEventListener("click", runReconcile);
+el("verifyAuditBtn").addEventListener("click", verifyAudit);
+
+refreshAll();
+</script>
+</body>
+</html>

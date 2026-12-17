@@ -1,0 +1,35 @@
+{
+  "name": "idempotent-payment-ledger",
+  "version": "1.0.0",
+  "description": "Zero-dependency idempotent payment reservation, Stripe-style HMAC & Ed25519 proof verifier, crash-safe SHA-256 Write-Ahead Log ledger, and 7-day rolling treasury reconciler in strict TypeScript & Node.js v24.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Yurii Volf <yurii.volf.dev@gmail.com>",
+  "homepage": "https://yuriivolf.dev",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "payments",
+    "idempotency",
+    "ledger",
+    "reconciliation",
+    "webhooks",
+    "ed25519",
+    "fintech",
+    "typescript",
+    "nodejs"
+  ],
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}
